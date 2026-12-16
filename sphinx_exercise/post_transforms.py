@@ -231,9 +231,14 @@ class ResolveLinkTextToSolutions(SphinxPostTransform):
         if not hasattr(self.env, "sphinx_exercise_registry"):
             return
 
+        std_labels = self.env.get_domain("std").labels
+
         # Update Solution References
         for node in findall(self.document, docutil_nodes.reference):
             refid = node.get("refid")
+            if refid is None:
+                self.resolve_cross_document_link_text(node, std_labels)
+                continue
             if refid in self.env.sphinx_exercise_registry:
                 target = self.env.sphinx_exercise_registry[refid]
                 target_node = target.get("node")
@@ -246,18 +251,51 @@ class ResolveLinkTextToSolutions(SphinxPostTransform):
                             new_node += child
                         node.replace_self(new_node)
                 if isinstance(target_node, solution_node):
-                    # TODO: Check if this condition is required?
-                    if not target_node.resolved_title:
-                        exercise_label = target_node.get("target_label")
-                        exercise_target = self.env.sphinx_exercise_registry[
-                            exercise_label
-                        ]  # noqa: E501
-                        exercise_node = exercise_target.get("node")
-                        target_node = resolve_solution_title(
-                            self.app, target_node, exercise_node
-                        )  # noqa: E501
-                    title_text = target_node.children[0].astext()
-                    inline = node.children[0]
-                    inline.children = []
-                    inline += docutil_nodes.Text(title_text)
-                    node.children[0] = inline
+                    target_node = self.resolve_solution_node(target_node)
+                    self.replace_link_text(node, target_node)
+
+    def resolve_solution_node(self, target_node, copy=False):
+        """Return the solution node with its full title resolved.
+
+        With ``copy=True`` the title is resolved on a copy, so the node held in
+        the registry (which belongs to another document's doctree) is left
+        alone while the current document is being written.
+        """
+        if not target_node.resolved_title:
+            exercise_label = target_node.get("target_label")
+            exercise_node = self.env.sphinx_exercise_registry[exercise_label].get(
+                "node"
+            )
+            if copy:
+                target_node = target_node.deepcopy()
+            target_node = resolve_solution_title(self.app, target_node, exercise_node)
+        return target_node
+
+    def replace_link_text(self, node, target_node):
+        title_text = target_node.children[0].astext()
+        inline = node.children[0]
+        inline.children = []
+        inline += docutil_nodes.Text(title_text)
+        node.children[0] = inline
+
+    def resolve_cross_document_link_text(self, node, std_labels):
+        """
+        References to a solution in another document carry a refuri instead of
+        a refid, and Sphinx fills in the title the std domain recorded when the
+        solution was read. That is still the placeholder ("Solution to"), so
+        replace it with the resolved title. Explicit link text is left alone.
+        """
+        refuri = node.get("refuri", "")
+        if not node.get("internal") or "#" not in refuri:
+            return
+        label = refuri.rsplit("#", 1)[1]
+        target = self.env.sphinx_exercise_registry.get(label)
+        if target is None or label not in std_labels:
+            return
+        target_node = target.get("node")
+        if not isinstance(target_node, solution_node):
+            return
+        if node.astext() != std_labels[label][2]:
+            return
+        target_node = self.resolve_solution_node(target_node, copy=True)
+        self.replace_link_text(node, target_node)
