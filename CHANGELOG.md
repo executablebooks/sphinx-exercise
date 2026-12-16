@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes 🐛
+
+- Fixed `{ref}` links to a solution in another document showing only "Solution to" as the link text ([#91](https://github.com/executablebooks/sphinx-exercise/issues/91))
+  - The std domain records the solution's title while the document is read, before the full title is built, so cross-document references picked up the placeholder
+  - These links now show the full title, e.g. "Solution to Exercise 1 (Title)", the same as references within one document
+  - Links with explicit text are left as written
+
 ## [v1.2.2](https://github.com/executablebooks/sphinx-exercise/tree/v1.2.2) (2026-11-10)
 
 ### Fixes 🐛
