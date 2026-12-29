@@ -61,6 +61,8 @@ from .post_transforms import (
     ResolveTitlesInSolutions,
     UpdateReferencesToEnumerated,
     ResolveLinkTextToSolutions,
+    ApplySolutionReferenceCaptions,
+    UpdateReferencesToEnumeratedInLatex,
 )
 
 logger = logging.getLogger(__name__)
@@ -257,6 +259,12 @@ def doctree_read(app: Sphinx, document: Node) -> None:
             domain.anonlabels[name] = docname, label
             domain.labels[name] = docname, label, section_name
 
+            if isinstance(node, solution_node):
+                # Snapshot the merged, unresolved solution, including gated
+                # directives. Writers must not change shared registry titles.
+                entry = app.env.sphinx_exercise_registry[node["label"]]
+                entry["node"] = node.deepcopy()
+
             # Track node order for validation
             node_type = node.get("type", "unknown")
             node_label = node.get("label", "")
@@ -339,6 +347,8 @@ def setup(app: Sphinx) -> Dict[str, Any]:
     app.add_post_transform(ResolveTitlesInExercises)
     app.add_post_transform(ResolveTitlesInSolutions)
     app.add_post_transform(ResolveLinkTextToSolutions)
+    app.add_post_transform(ApplySolutionReferenceCaptions)
+    app.add_post_transform(UpdateReferencesToEnumeratedInLatex)
 
     app.add_css_file("exercise.css")
 
@@ -349,6 +359,7 @@ def setup(app: Sphinx) -> Dict[str, Any]:
 
     return {
         "version": "builtin",
+        "env_version": 1,  # Re-read solutions cached before gated directives merged.
         "parallel_read_safe": True,
         "parallel_write_safe": True,
     }

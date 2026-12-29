@@ -125,6 +125,24 @@ class ResolveTitlesInExercises(SphinxPostTransform):
 # Solution Nodes
 
 
+def solution_title_parts(app, node, exercise_node):
+    """Read the caption parts without resolving or changing either node."""
+    entry_text = node.get("title")
+    if app.config.exercise_style == "solution_follow_exercise":
+        return entry_text, "", None
+
+    title = exercise_node.children[0]
+    reference_text = " " + title.children[0].astext()
+    if isinstance(exercise_node, exercise_enumerable_node):
+        reference_text += " " + get_node_number(app, exercise_node, "exercise")
+    subtitle = (
+        title.children[1]
+        if len(title.children) > 1 and isinstance(title.children[1], exercise_subtitle)
+        else None
+    )
+    return entry_text, reference_text, subtitle
+
+
 def resolve_solution_title(app, node, exercise_node):
     """
     Resolve Titles for Solution Nodes for:
@@ -134,14 +152,14 @@ def resolve_solution_title(app, node, exercise_node):
         3. Ensure mathjax is triggered for pages that include path
            in titles inherited from Exercise Node
 
-    Note: Setup as a resolver function in case we need to resolve titles
-    in references to solution nodes.
+    Caption parts are shared with reference resolution.
     """
 
     title = node.children[0]
-    exercise_title = exercise_node.children[0]
     if isinstance(title, solution_title):
-        entry_title_text = node.get("title")
+        entry_title_text, updated_title_text, subtitle = solution_title_parts(
+            app, node, exercise_node
+        )
 
         # New Title Node
         updated_title = docutil_nodes.title()
@@ -152,29 +170,21 @@ def resolve_solution_title(app, node, exercise_node):
             updated_title += docutil_nodes.Text(entry_title_text)
             node["title"] = entry_title_text
         else:
-            # Build full title with exercise reference
-            updated_title_text = " " + exercise_title.children[0].astext()
-            if isinstance(exercise_node, exercise_enumerable_node):
-                node_number = get_node_number(app, exercise_node, "exercise")
-                updated_title_text += f" {node_number}"
-
-            # Create hyperlink (original behavior)
+            # Link the exercise in the full solution title.
             wrap_reference = build_reference_node(app, exercise_node)
             wrap_reference += docutil_nodes.Text(updated_title_text)
 
             # Parse Custom Titles from Exercise
-            if len(exercise_title.children) > 1:
-                subtitle = exercise_title.children[1]
-                if isinstance(subtitle, exercise_subtitle):
-                    wrap_reference += docutil_nodes.Text(" (")
-                    for child in subtitle.children:
-                        if isinstance(child, docutil_nodes.math):
-                            # Ensure mathjax is loaded for pages that only contain
-                            # references to nodes that contain math
-                            domain = app.env.get_domain("math")
-                            domain.data["has_equations"][app.env.docname] = True
-                        wrap_reference += child
-                    wrap_reference += docutil_nodes.Text(")")
+            if subtitle is not None:
+                wrap_reference += docutil_nodes.Text(" (")
+                for child in subtitle.children:
+                    if isinstance(child, docutil_nodes.math):
+                        # Ensure mathjax is loaded for pages that only contain
+                        # references to nodes that contain math
+                        domain = app.env.get_domain("math")
+                        domain.data["has_equations"][app.env.docname] = True
+                    wrap_reference += child.deepcopy()
+                wrap_reference += docutil_nodes.Text(")")
 
             # Build the title with entry text + hyperlinked reference
             updated_title += docutil_nodes.Text(entry_title_text)
@@ -196,14 +206,11 @@ class ResolveTitlesInSolutions(SphinxPostTransform):
 
         # Update Solution Directives
         for node in findall(self.document, solution_node):
-            label = node.get("label")
             target_label = node.get("target_label")
             try:
                 target = self.env.sphinx_exercise_registry[target_label]
                 target_node = target.get("node")
                 node = resolve_solution_title(self.app, node, target_node)
-                # Update Registry
-                self.env.sphinx_exercise_registry[label]["node"] = node
             except Exception:
                 if isinstance(self.app.builder, LaTeXBuilder):
                     docname = find_parent(self.app.builder.env, node, "section")
@@ -220,44 +227,93 @@ class ResolveTitlesInSolutions(SphinxPostTransform):
 
 
 class ResolveLinkTextToSolutions(SphinxPostTransform):
-    """
-    Resolve Titles for Solutions Nodes and merge in
-    the main title only from target_nodes
-    """
+    """Track implicit solution captions through Sphinx's native resolution."""
+
+    default_priority = 9  # Before Sphinx's ReferencesResolver (10).
+
+    def run(self):
+        registry = getattr(self.env, "sphinx_exercise_registry", {})
+        labels = self.env.get_domain("std").labels
+        for node in findall(self.document, sphinx_nodes.pending_xref):
+            is_ref = node.get("refdomain") == "std" and node.get("reftype") == "ref"
+            is_any = not node.get("refdomain") and node.get("reftype") == "any"
+            if not (is_ref or is_any) or node.get("refexplicit"):
+                continue
+            # The any role preserves case; the standard domain lowercases it
+            # when trying its ref candidate.
+            label = labels.get(node.get("reftarget", "").lower())
+            if label is None:
+                continue
+            docname, labelid, _ = label
+            target = registry.get(labelid, {}).get("node")
+            if (
+                not isinstance(target, solution_node)
+                or target.get("docname") != docname
+            ):
+                continue
+            exercise = registry.get(target.get("target_label"), {}).get("node")
+            if exercise is None:
+                continue  # Leave missing targets to the existing diagnostic.
+
+            # References can precede the target document, and writers can run
+            # in parallel. Read caption parts without resolving shared nodes.
+            entry, reference, subtitle = solution_title_parts(
+                self.app, target, exercise
+            )
+            caption = entry + reference
+            if subtitle is not None:
+                caption += " (" + subtitle.astext() + ")"
+            # An any reference may instead select a document or another domain.
+            # Keep its original content and explicitness for native resolution,
+            # including ambiguity warnings, and carry our caption outside it.
+            wrapper = docutil_nodes.inline(sphinx_exercise_solution_caption=caption)
+            node.replace_self(wrapper)
+            wrapper += node
+
+
+class ApplySolutionReferenceCaptions(SphinxPostTransform):
+    """Fill captions only for references won by the standard ref resolver."""
+
+    default_priority = 11  # After Sphinx's ReferencesResolver (10).
+
+    def run(self):
+        for wrapper in findall(self.document, docutil_nodes.inline):
+            caption = wrapper.get("sphinx_exercise_solution_caption")
+            if caption is None:
+                continue
+            if len(wrapper) == 1 and isinstance(wrapper[0], docutil_nodes.reference):
+                reference = wrapper[0]
+                if (
+                    reference
+                    and isinstance(reference[0], docutil_nodes.Element)
+                    and "std-ref" in reference[0].get("classes", [])
+                ):
+                    inline = reference[0]
+                    inline.clear()
+                    inline += docutil_nodes.Text(caption)
+            wrapper.replace_self(wrapper.children)
+
+
+class UpdateReferencesToEnumeratedInLatex(SphinxPostTransform):
+    """Use the exercise labels expected by the LaTeX writer."""
 
     default_priority = 22
+    formats = ("latex",)
 
     def run(self):
         if not hasattr(self.env, "sphinx_exercise_registry"):
             return
 
-        # Update Solution References
+        # Update numbered exercise references.
         for node in findall(self.document, docutil_nodes.reference):
             refid = node.get("refid")
             if refid in self.env.sphinx_exercise_registry:
                 target = self.env.sphinx_exercise_registry[refid]
                 target_node = target.get("node")
-                if self.app.builder.format == "latex":
-                    if isinstance(target_node, exercise_enumerable_node):
-                        new_node = exercise_latex_number_reference()
-                        new_node.parent = node.parent
-                        new_node.attributes = node.attributes
-                        for child in node.children:
-                            new_node += child
-                        node.replace_self(new_node)
-                if isinstance(target_node, solution_node):
-                    # TODO: Check if this condition is required?
-                    if not target_node.resolved_title:
-                        exercise_label = target_node.get("target_label")
-                        exercise_target = self.env.sphinx_exercise_registry[
-                            exercise_label
-                        ]  # noqa: E501
-                        exercise_node = exercise_target.get("node")
-                        target_node = resolve_solution_title(
-                            self.app, target_node, exercise_node
-                        )  # noqa: E501
-                    title_text = target_node.children[0].astext()
-                    inline = node.children[0]
-                    inline.children = []
-                    inline += docutil_nodes.Text(title_text)
-                    node.children[0] = inline
+                if isinstance(target_node, exercise_enumerable_node):
+                    new_node = exercise_latex_number_reference()
+                    new_node.parent = node.parent
+                    new_node.attributes = node.attributes
+                    for child in node.children:
+                        new_node += child
+                    node.replace_self(new_node)

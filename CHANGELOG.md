@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes 🐛
+
+- Fixed solution references in other documents displaying only "Solution to", without the exercise number or subtitle ([#91](https://github.com/executablebooks/sphinx-exercise/issues/91)).
+- Preserved author-supplied text in explicit solution references, including references within the solution's own document.
+- Preserved full captions for implicit `any` references when Sphinx selects a solution, retaining native target precedence and ambiguity warnings.
+
 ## [v1.2.2](https://github.com/executablebooks/sphinx-exercise/tree/v1.2.2) (2026-11-10)
 
 ### Fixes 🐛
