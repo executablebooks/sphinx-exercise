@@ -227,7 +227,7 @@ class ResolveTitlesInSolutions(SphinxPostTransform):
 
 
 class ResolveLinkTextToSolutions(SphinxPostTransform):
-    """Supply implicit solution captions before Sphinx resolves their targets."""
+    """Track implicit solution captions through Sphinx's native resolution."""
 
     default_priority = 9  # Before Sphinx's ReferencesResolver (10).
 
@@ -235,13 +235,13 @@ class ResolveLinkTextToSolutions(SphinxPostTransform):
         registry = getattr(self.env, "sphinx_exercise_registry", {})
         labels = self.env.get_domain("std").labels
         for node in findall(self.document, sphinx_nodes.pending_xref):
-            if (
-                node.get("refdomain") != "std"
-                or node.get("reftype") != "ref"
-                or node.get("refexplicit")
-            ):
+            is_ref = node.get("refdomain") == "std" and node.get("reftype") == "ref"
+            is_any = not node.get("refdomain") and node.get("reftype") == "any"
+            if not (is_ref or is_any) or node.get("refexplicit"):
                 continue
-            label = labels.get(node.get("reftarget"))
+            # The any role preserves case; the standard domain lowercases it
+            # when trying its ref candidate.
+            label = labels.get(node.get("reftarget", "").lower())
             if label is None:
                 continue
             docname, labelid, _ = label
@@ -263,12 +263,35 @@ class ResolveLinkTextToSolutions(SphinxPostTransform):
             caption = entry + reference
             if subtitle is not None:
                 caption += " (" + subtitle.astext() + ")"
-            inline = node[0]
-            inline.clear()
-            inline += docutil_nodes.Text(caption)
-            # Let the standard domain construct the link for this builder,
-            # using our caption rather than its read-time "Solution to" label.
-            node["refexplicit"] = True
+            # An any reference may instead select a document or another domain.
+            # Keep its original content and explicitness for native resolution,
+            # including ambiguity warnings, and carry our caption outside it.
+            wrapper = docutil_nodes.inline(sphinx_exercise_solution_caption=caption)
+            node.replace_self(wrapper)
+            wrapper += node
+
+
+class ApplySolutionReferenceCaptions(SphinxPostTransform):
+    """Fill captions only for references won by the standard ref resolver."""
+
+    default_priority = 11  # After Sphinx's ReferencesResolver (10).
+
+    def run(self):
+        for wrapper in findall(self.document, docutil_nodes.inline):
+            caption = wrapper.get("sphinx_exercise_solution_caption")
+            if caption is None:
+                continue
+            if len(wrapper) == 1 and isinstance(wrapper[0], docutil_nodes.reference):
+                reference = wrapper[0]
+                if (
+                    reference
+                    and isinstance(reference[0], docutil_nodes.Element)
+                    and "std-ref" in reference[0].get("classes", [])
+                ):
+                    inline = reference[0]
+                    inline.clear()
+                    inline += docutil_nodes.Text(caption)
+            wrapper.replace_self(wrapper.children)
 
 
 class UpdateReferencesToEnumeratedInLatex(SphinxPostTransform):

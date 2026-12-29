@@ -61,6 +61,7 @@ from .post_transforms import (
     ResolveTitlesInSolutions,
     UpdateReferencesToEnumerated,
     ResolveLinkTextToSolutions,
+    ApplySolutionReferenceCaptions,
     UpdateReferencesToEnumeratedInLatex,
 )
 
@@ -346,6 +347,7 @@ def setup(app: Sphinx) -> Dict[str, Any]:
     app.add_post_transform(ResolveTitlesInExercises)
     app.add_post_transform(ResolveTitlesInSolutions)
     app.add_post_transform(ResolveLinkTextToSolutions)
+    app.add_post_transform(ApplySolutionReferenceCaptions)
     app.add_post_transform(UpdateReferencesToEnumeratedInLatex)
 
     app.add_css_file("exercise.css")
