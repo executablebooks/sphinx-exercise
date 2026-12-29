@@ -151,6 +151,12 @@ factorial(4)
 _Source:_ [QuantEcon](https://python-programming.quantecon.org/functions.html#Exercise-1)
 
 
+### Referencing Solutions
+
+Use the `{ref}` role with a solution's label, for example ```{ref}`my-solution` ```.
+The link displays the solution title, including its exercise number and subtitle, even when the solution is in another document.
+To choose the link text yourself, use an explicit caption, for example ```{ref}`See the answer <my-solution>` ```.
+
 ## Alternative Gated Syntax
 
 A restriction of MyST is that `code-cell` directives must be at the root level of the document for them to be executed. This maintains direct
